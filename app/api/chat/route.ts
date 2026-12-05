@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'nodejs';
@@ -61,10 +62,9 @@ function cleanHistory(value: unknown): ChatMessage[] {
   return value
     .filter((item): item is Record<string, unknown> => isRecord(item))
     .slice(-10)
-    .map((item) => ({
+    .map((item): ChatMessage => ({
       role: item.role === 'assistant' ? 'assistant' : 'user',
-      content:
-        typeof item.content === 'string' ? item.content.slice(0, 4000) : '',
+      content: typeof item.content === 'string' ? item.content.slice(0, 4000) : '',
     }))
     .filter((item) => item.content.trim().length > 0);
 }
@@ -130,10 +130,7 @@ export async function POST(request: NextRequest) {
 
   if (!apiKey) {
     return NextResponse.json(
-      {
-        error:
-          'Gemini API key is missing. Add GEMINI_API_KEY in the deployment environment variables.',
-      },
+      { error: 'Gemini API key is missing. Add GEMINI_API_KEY in the deployment environment variables.' },
       { status: 500 }
     );
   }
@@ -142,21 +139,11 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json(
-      { error: 'Invalid JSON request body.' },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
   }
 
-  if (
-    !isRecord(body) ||
-    typeof body.message !== 'string' ||
-    !body.message.trim()
-  ) {
-    return NextResponse.json(
-      { error: 'Please enter a message.' },
-      { status: 400 }
-    );
+  if (!isRecord(body) || typeof body.message !== 'string' || !body.message.trim()) {
+    return NextResponse.json({ error: 'Please enter a message.' }, { status: 400 });
   }
 
   const message = body.message.trim().slice(0, 8000);
@@ -172,10 +159,7 @@ export async function POST(request: NextRequest) {
       role: 'user',
       parts: [
         {
-          text: `Current app data (JSON):\n${JSON.stringify(userData).slice(
-            0,
-            12000
-          )}\n\nUser's latest message:\n${message}`,
+          text: `Current app data (JSON):\n${JSON.stringify(userData).slice(0, 12000)}\n\nUser's latest message:\n${message}`,
         },
       ],
     },
@@ -219,14 +203,7 @@ export async function POST(request: NextRequest) {
                     carbs: { type: 'NUMBER' },
                     fat: { type: 'NUMBER' },
                   },
-                  required: [
-                    'name',
-                    'category',
-                    'calories',
-                    'protein',
-                    'carbs',
-                    'fat',
-                  ],
+                  required: ['name', 'category', 'calories', 'protein', 'carbs', 'fat'],
                 },
               },
               required: ['reply', 'mealDraft'],
@@ -240,44 +217,26 @@ export async function POST(request: NextRequest) {
     const responseData: unknown = await geminiResponse.json().catch(() => null);
 
     if (!geminiResponse.ok) {
-      const errorMessage =
-        isRecord(responseData) && isRecord(responseData.error)
-          ? responseData.error.message
-          : null;
-      console.error(
-        'Gemini API error:',
-        geminiResponse.status,
-        errorMessage || responseData
-      );
+      const errorMessage = isRecord(responseData) && isRecord(responseData.error)
+        ? responseData.error.message
+        : null;
+      console.error('Gemini API error:', geminiResponse.status, errorMessage || responseData);
       return NextResponse.json(
-        {
-          error:
-            typeof errorMessage === 'string'
-              ? errorMessage
-              : 'Gemini could not process the request.',
-        },
-        {
-          status:
-            geminiResponse.status >= 400 && geminiResponse.status < 600
-              ? geminiResponse.status
-              : 502,
-        }
+        { error: typeof errorMessage === 'string' ? errorMessage : 'Gemini could not process the request.' },
+        { status: geminiResponse.status >= 400 && geminiResponse.status < 600 ? geminiResponse.status : 502 }
       );
     }
 
-    const candidates =
-      isRecord(responseData) && Array.isArray(responseData.candidates)
-        ? responseData.candidates
-        : [];
+    const candidates = isRecord(responseData) && Array.isArray(responseData.candidates)
+      ? responseData.candidates
+      : [];
     const firstCandidate = candidates[0];
-    const candidateContent =
-      isRecord(firstCandidate) && isRecord(firstCandidate.content)
-        ? firstCandidate.content
-        : null;
-    const parts =
-      candidateContent && Array.isArray(candidateContent.parts)
-        ? candidateContent.parts
-        : [];
+    const candidateContent = isRecord(firstCandidate) && isRecord(firstCandidate.content)
+      ? firstCandidate.content
+      : null;
+    const parts = candidateContent && Array.isArray(candidateContent.parts)
+      ? candidateContent.parts
+      : [];
     const rawText = parts
       .filter((part): part is Record<string, unknown> => isRecord(part))
       .map((part) => (typeof part.text === 'string' ? part.text : ''))
@@ -286,9 +245,7 @@ export async function POST(request: NextRequest) {
 
     if (!rawText) {
       return NextResponse.json(
-        {
-          error: 'The assistant returned an empty response. Please try again.',
-        },
+        { error: 'The assistant returned an empty response. Please try again.' },
         { status: 502 }
       );
     }
@@ -302,10 +259,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const reply =
-      typeof parsed.reply === 'string' && parsed.reply.trim()
-        ? parsed.reply.trim()
-        : 'معلش، ممكن توضحيلي أكتر؟';
+    const reply = typeof parsed.reply === 'string' && parsed.reply.trim()
+      ? parsed.reply.trim()
+      : 'معلش، ممكن توضحيلي أكتر؟';
     const mealDraft = validateMealDraft(parsed.mealDraft);
 
     return NextResponse.json({ reply, mealDraft });
