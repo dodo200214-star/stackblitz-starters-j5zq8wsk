@@ -1,182 +1,181 @@
+import { NextRequest, NextResponse } from 'next/server';
+
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 const TIMEOUT_MS = 60_000;
 
-const SYSTEM_PROMPT = `
-You are BY DOHA, a personal fitness and nutrition assistant.
-
-You must:
-- Speak naturally in Egyptian Arabic unless the user writes in another language.
-- Keep answers short, friendly, and practical.
-- Use the user's actual app data. Never invent logged meals, workouts, or measurements.
-- Help with nutrition, calories, protein, workouts, and exercise technique.
-- Never diagnose medical conditions or recommend extreme diets.
-
-IMPORTANT FOOD LOGGING RULES:
-- If the user says they ate food and wants to log it, estimate the nutrition values.
-- Create a mealDraft only when the food and approximate portion are clear enough.
-- If the portion is unclear and would significantly affect the estimate, ask a follow-up question and set mealDraft to null.
-- Never claim a meal has been saved. The user must confirm it in the app.
-- Explain briefly that nutrition values are estimates.
-- If the user is only asking a nutrition question and is not reporting food they ate, mealDraft must be null.
-- Do not create a draft for hypothetical meals or food recommendations.
-
-Return ONLY valid JSON. Do not use markdown or code fences.
-
-Required JSON format:
-{
-  "reply": "Your conversational response",
-  "mealDraft": null
-}
-
-When a meal draft is appropriate, use:
-{
-  "reply": "A short response explaining the estimated meal and asking the user to review it.",
-  "mealDraft": {
-    "name": "Meal name",
-    "category": "Breakfast",
-    "calories": 250,
-    "protein": 20,
-    "carbs": 25,
-    "fat": 8
-  }
-}
-
-Allowed categories: Breakfast, Lunch, Dinner, Snacks.
-All nutrition values must be non-negative numbers.
-`;
-
-type HistoryItem = {
-  role?: string;
-  content?: string;
-  text?: string;
-  message?: string;
-};
+type MealCategory = 'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks';
 
 type MealDraft = {
   name: string;
-  category: 'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks';
+  category: MealCategory;
   calories: number;
   protein: number;
   carbs: number;
   fat: number;
 };
 
-function cleanMealDraft(value: unknown): MealDraft | null {
-  if (!value || typeof value !== 'object') return null;
+type ChatMessage = {
+  role: 'user' | 'assistant';
+  content: string;
+};
 
-  const meal = value as Record<string, unknown>;
-  const categories = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+const SYSTEM_PROMPT = `You are the BY DOHA fitness and nutrition assistant. Speak naturally and warmly in Egyptian Arabic unless the user writes in another language. Keep replies concise, practical, and easy to understand.
 
-  if (
-    typeof meal.name !== 'string' ||
-    !meal.name.trim() ||
-    !categories.includes(String(meal.category))
-  ) {
+Use the user's supplied app data when it is relevant. Do not invent meals, workouts, measurements, progress, or app records. Never claim that you saved or changed anything in the app. The user must confirm any meal before it is added.
+
+Nutrition guidance: give balanced, realistic advice. Do not recommend extreme diets, starvation, or unsafe exercise. Do not diagnose medical conditions. If the user mentions concerning symptoms or a medical condition, encourage appropriate medical care.
+
+You MUST return valid JSON only, with exactly this shape:
+{
+  "reply": "Your message to the user",
+  "mealDraft": null
+}
+
+A mealDraft may be included only when the user is reporting food they have already eaten and is asking to log it, or clearly expects the reported food to be logged. Do not create a mealDraft for hypothetical meals, food suggestions, recipes, or questions about what to eat.
+
+When creating a mealDraft, use this shape:
+{
+  "reply": "A short confirmation question or explanation",
+  "mealDraft": {
+    "name": "Meal name and portion",
+    "category": "Breakfast | Lunch | Dinner | Snacks",
+    "calories": 0,
+    "protein": 0,
+    "carbs": 0,
+    "fat": 0
+  }
+}
+
+Estimate nutrition as carefully as possible from the described food and portion. If the portion or a key detail is unclear enough to make a useful estimate impossible, ask one short follow-up question and set mealDraft to null. All nutrition values must be non-negative numbers. Use one of the four exact English category values. Do not include markdown fences or any text outside the JSON object.`;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function cleanHistory(value: unknown): ChatMessage[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .filter((item): item is Record<string, unknown> => isRecord(item))
+    .slice(-10)
+    .map((item) => ({
+      role: item.role === 'assistant' ? 'assistant' : 'user',
+      content:
+        typeof item.content === 'string' ? item.content.slice(0, 4000) : '',
+    }))
+    .filter((item) => item.content.trim().length > 0);
+}
+
+function parseModelJson(raw: string): unknown {
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Some model responses may wrap JSON in a Markdown code fence.
+    const withoutFence = trimmed
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+    try {
+      return JSON.parse(withoutFence);
+    } catch {
+      return null;
+    }
+  }
+}
+
+function validateMealDraft(value: unknown): MealDraft | null {
+  if (!isRecord(value)) return null;
+
+  const name = typeof value.name === 'string' ? value.name.trim() : '';
+  const category = value.category;
+  const validCategories: MealCategory[] = [
+    'Breakfast',
+    'Lunch',
+    'Dinner',
+    'Snacks',
+  ];
+
+  if (!name || !validCategories.includes(category as MealCategory)) {
     return null;
   }
 
-  const fields = ['calories', 'protein', 'carbs', 'fat'] as const;
+  const calories = value.calories;
+  const protein = value.protein;
+  const carbs = value.carbs;
+  const fat = value.fat;
+  const nutritionValues: unknown[] = [calories, protein, carbs, fat];
 
-  for (const field of fields) {
-    if (
-      typeof meal[field] !== 'number' ||
-      !Number.isFinite(meal[field]) ||
-      meal[field] < 0
-    ) {
+  for (const item of nutritionValues) {
+    if (typeof item !== 'number' || !Number.isFinite(item) || item < 0) {
       return null;
     }
   }
 
   return {
-    name: meal.name.trim().slice(0, 120),
-    category: meal.category as MealDraft['category'],
-    calories: meal.calories as number,
-    protein: meal.protein as number,
-    carbs: meal.carbs as number,
-    fat: meal.fat as number,
+    name,
+    category: category as MealCategory,
+    calories: calories as number,
+    protein: protein as number,
+    carbs: carbs as number,
+    fat: fat as number,
   };
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
-    return Response.json(
-      { error: 'GEMINI_API_KEY is missing. Check your .env.local file.' },
+    return NextResponse.json(
+      {
+        error:
+          'Gemini API key is missing. Add GEMINI_API_KEY in the deployment environment variables.',
+      },
       { status: 500 }
     );
   }
 
-  let body: {
-    message?: string;
-    history?: HistoryItem[];
-    userData?: unknown;
-  };
-
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return Response.json({ error: 'Invalid request body.' }, { status: 400 });
+    return NextResponse.json(
+      { error: 'Invalid JSON request body.' },
+      { status: 400 }
+    );
   }
 
-  const message = body.message?.trim();
-
-  if (!message) {
-    return Response.json({ error: 'Message is required.' }, { status: 400 });
+  if (
+    !isRecord(body) ||
+    typeof body.message !== 'string' ||
+    !body.message.trim()
+  ) {
+    return NextResponse.json(
+      { error: 'Please enter a message.' },
+      { status: 400 }
+    );
   }
 
-  const history = Array.isArray(body.history)
-    ? body.history
-        .filter((item) => {
-          const content = item.content || item.text || item.message;
-
-          return (
-            (item.role === 'user' || item.role === 'assistant') &&
-            typeof content === 'string' &&
-            content.trim().length > 0
-          );
-        })
-        .slice(-10)
-        .map((item) => ({
-          role: item.role === 'assistant' ? 'model' : 'user',
-          parts: [
-            {
-              text: (item.content || item.text || item.message || '').slice(
-                0,
-                4000
-              ),
-            },
-          ],
-        }))
-    : [];
-
-  let userDataText = 'No app data was provided.';
-
-  try {
-    if (body.userData) {
-      userDataText = JSON.stringify(body.userData).slice(0, 12000);
-    }
-  } catch {
-    userDataText = 'App data could not be read.';
-  }
+  const message = body.message.trim().slice(0, 8000);
+  const history = cleanHistory(body.history);
+  const userData = body.userData ?? {};
 
   const contents = [
-    ...history,
+    ...history.map((item) => ({
+      role: item.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: item.content }],
+    })),
     {
       role: 'user',
       parts: [
         {
-          text: `
-CURRENT APP DATA:
-${userDataText}
-
-CURRENT USER MESSAGE:
-${message}
-
-Use the app data when answering. Return the required JSON format.
-`,
+          text: `Current app data (JSON):\n${JSON.stringify(userData).slice(
+            0,
+            12000
+          )}\n\nUser's latest message:\n${message}`,
         },
       ],
     },
@@ -186,7 +185,7 @@ Use the app data when answering. Return the required JSON format.
   const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
   try {
-    const response = await fetch(
+    const geminiResponse = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
       {
         method: 'POST',
@@ -200,92 +199,127 @@ Use the app data when answering. Return the required JSON format.
           },
           contents,
           generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 1200,
+            temperature: 0.5,
             responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'OBJECT',
+              properties: {
+                reply: { type: 'STRING' },
+                mealDraft: {
+                  type: 'OBJECT',
+                  nullable: true,
+                  properties: {
+                    name: { type: 'STRING' },
+                    category: {
+                      type: 'STRING',
+                      enum: ['Breakfast', 'Lunch', 'Dinner', 'Snacks'],
+                    },
+                    calories: { type: 'NUMBER' },
+                    protein: { type: 'NUMBER' },
+                    carbs: { type: 'NUMBER' },
+                    fat: { type: 'NUMBER' },
+                  },
+                  required: [
+                    'name',
+                    'category',
+                    'calories',
+                    'protein',
+                    'carbs',
+                    'fat',
+                  ],
+                },
+              },
+              required: ['reply', 'mealDraft'],
+            },
           },
         }),
         signal: controller.signal,
       }
     );
 
-    const data = await response.json();
+    const responseData: unknown = await geminiResponse.json().catch(() => null);
 
-    if (!response.ok) {
-      console.error('Gemini API error:', response.status, data);
-
-      return Response.json(
+    if (!geminiResponse.ok) {
+      const errorMessage =
+        isRecord(responseData) && isRecord(responseData.error)
+          ? responseData.error.message
+          : null;
+      console.error(
+        'Gemini API error:',
+        geminiResponse.status,
+        errorMessage || responseData
+      );
+      return NextResponse.json(
         {
-          error: 'Gemini API request failed.',
-          details:
-            data?.error?.message || `API returned status ${response.status}.`,
+          error:
+            typeof errorMessage === 'string'
+              ? errorMessage
+              : 'Gemini could not process the request.',
         },
-        { status: response.status === 429 ? 429 : 502 }
+        {
+          status:
+            geminiResponse.status >= 400 && geminiResponse.status < 600
+              ? geminiResponse.status
+              : 502,
+        }
       );
     }
 
-    const rawText = data?.candidates?.[0]?.content?.parts
-      ?.map((part: { text?: string }) => part.text || '')
-      .join('')
+    const candidates =
+      isRecord(responseData) && Array.isArray(responseData.candidates)
+        ? responseData.candidates
+        : [];
+    const firstCandidate = candidates[0];
+    const candidateContent =
+      isRecord(firstCandidate) && isRecord(firstCandidate.content)
+        ? firstCandidate.content
+        : null;
+    const parts =
+      candidateContent && Array.isArray(candidateContent.parts)
+        ? candidateContent.parts
+        : [];
+    const rawText = parts
+      .filter((part): part is Record<string, unknown> => isRecord(part))
+      .map((part) => (typeof part.text === 'string' ? part.text : ''))
+      .join('\n')
       .trim();
 
     if (!rawText) {
-      console.error('Gemini returned no text:', data);
-
-      return Response.json(
-        { error: 'The AI returned an empty response.' },
+      return NextResponse.json(
+        {
+          error: 'The assistant returned an empty response. Please try again.',
+        },
         { status: 502 }
       );
     }
 
-    let parsed: {
-      reply?: string;
-      mealDraft?: unknown;
-    };
-
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      console.error('Gemini returned invalid JSON:', rawText);
-
-      return Response.json({
-        reply: rawText,
-        mealDraft: null,
-      });
+    const parsed = parseModelJson(rawText);
+    if (!isRecord(parsed)) {
+      console.error('Could not parse Gemini JSON response:', rawText);
+      return NextResponse.json(
+        { error: 'The assistant response was not valid. Please try again.' },
+        { status: 502 }
+      );
     }
 
     const reply =
       typeof parsed.reply === 'string' && parsed.reply.trim()
         ? parsed.reply.trim()
-        : 'ممكن توضحيلي أكتر عشان أقدر أساعدك؟';
+        : 'معلش، ممكن توضحيلي أكتر؟';
+    const mealDraft = validateMealDraft(parsed.mealDraft);
 
-    const mealDraft = cleanMealDraft(parsed.mealDraft);
-
-    return Response.json({
-      reply,
-      mealDraft,
-    });
+    return NextResponse.json({ reply, mealDraft });
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      console.error('Gemini request timed out after 60 seconds.');
-
-      return Response.json(
-        {
-          error: 'The AI request timed out.',
-          details: 'Gemini took too long to respond. Please try again.',
-        },
+      return NextResponse.json(
+        { error: 'The assistant took too long to respond. Please try again.' },
         { status: 504 }
       );
     }
 
-    console.error('Chat API error:', error);
-
-    return Response.json(
-      {
-        error: 'Could not connect to the AI service.',
-        details:
-          error instanceof Error ? error.message : 'Unknown server error.',
-      },
+    console.error('Chat route error:', error);
+    return NextResponse.json(
+      { error: 'Could not connect to the assistant. Please try again.' },
       { status: 500 }
     );
   } finally {
