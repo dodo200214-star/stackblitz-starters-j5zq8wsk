@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --charcoal: #3b0d1c;
+  --graphite: #511326;
+  --line: #754052;
+  --emerald: #d8c5b2;
+  --mist: #f5f0e8;
+  --muted: #d8c5b2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--charcoal);
+}
+
+body {
+  background: var(--charcoal);
+  color: var(--mist);
+  margin: 0;
+  font-family: Arial, sans-serif;
+}
