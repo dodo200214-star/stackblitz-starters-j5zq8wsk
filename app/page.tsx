@@ -779,8 +779,7 @@ export default function Home() {
         ...current,
         {
           role: 'assistant',
-          text:
-            data.reply || 'I could not generate a response. Please try again.',
+          text: data.reply || 'I could not generate a response. Please try again.',
         },
       ]);
 
@@ -798,8 +797,7 @@ export default function Home() {
         draft.name.trim() &&
         validCategories.includes(draft.category) &&
         [draft.calories, draft.protein, draft.carbs, draft.fat].every(
-          (value) =>
-            typeof value === 'number' && Number.isFinite(value) && value >= 0
+          (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0
         )
       ) {
         setSuggestion({
@@ -1834,20 +1832,20 @@ export default function Home() {
   return (
     <main className="min-h-screen bg-[#3B0D1C] pb-24">
       <div className="mx-auto max-w-xl px-4 pb-6 pt-5">
-        {tab === 'Home' && <HomeScreen />}
-        {tab === 'Workout' && <WorkoutScreen />}
-        {tab === 'Nutrition' && <NutritionScreen />}
-        {tab === 'Assistant' && <AssistantScreen />}
-        {tab === 'Progress' && <ProgressScreen />}
+        {tab === 'Home' && HomeScreen()}
+        {tab === 'Workout' && WorkoutScreen()}
+        {tab === 'Nutrition' && NutritionScreen()}
+        {tab === 'Assistant' && AssistantScreen()}
+        {tab === 'Progress' && ProgressScreen()}
       </div>
 
       <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-[#754052] bg-[#320B18]/95 px-2 pb-safe shadow-[0_-4px_18px_rgba(0,0,0,0.25)] backdrop-blur">
         <div className="mx-auto flex max-w-xl items-center justify-around">
-          <NavButton name="Home" symbol="⌂" />
-          <NavButton name="Workout" symbol="↗" />
-          <NavButton name="Nutrition" symbol="◉" />
-          <NavButton name="Assistant" symbol="✧" />
-          <NavButton name="Progress" symbol="▥" />
+          {NavButton({ name: 'Home', symbol: '⌂' })}
+          {NavButton({ name: 'Workout', symbol: '↗' })}
+          {NavButton({ name: 'Nutrition', symbol: '◉' })}
+          {NavButton({ name: 'Assistant', symbol: '✧' })}
+          {NavButton({ name: 'Progress', symbol: '▥' })}
         </div>
       </nav>
     </main>
